@@ -19,6 +19,9 @@
   <meta name="twitter:image:alt" content="あなたの1秒ってのゲーム画面を使った紹介画像" />
   <!-- version: v1.16 layout-fix / ranking / single index.html -->
   <style>
+    .result-image-actions { border-top:1px solid var(--line);padding-block:12px;text-align:left; }
+    .result-image-actions summary { min-height:44px; padding-block:9px; cursor:pointer; color:var(--accent-dark); }
+    .result-image-actions a[hidden] { display:none; }
     :root {
       --bg: #f5f2ea;
       --card: #fffdf7;
@@ -810,6 +813,14 @@
           <button id="retryBtn" data-i18n="retry" class="btn primary" type="button">もう一度プレイ</button>
           <button id="finishBtn" data-i18n="finish" class="btn secondary" type="button">ゲーム終了</button>
         </div>
+        <details id="resultImageActions" class="result-image-actions" hidden>
+          <summary></summary>
+          <p id="resultImageHint" role="status"></p>
+          <div class="button-stack">
+            <a id="resultImageSave" class="common-ranking-link" download="your-one-second-result.png" hidden></a>
+            <a id="resultImageIntent" class="common-ranking-link" target="_blank" rel="noopener noreferrer"></a>
+          </div>
+        </details>
         <div id="rankingArea" class="ranking-area" hidden>
           <div class="ranking-card">
             <h3 data-i18n="bestRanking">ベストランキング</h3>
@@ -1185,6 +1196,7 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
     }
 
     function showScreen(name) {
+      if(name!=='result')clearResultImage();
       Object.values(screens).forEach((screen) => screen.classList.remove('active'));
       screens[name].classList.add('active');
       document.body.dataset.screen = name;
@@ -1595,6 +1607,7 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
       });
 
       latestShareText = buildResultShareText(rows);
+      renderResultImage();
     }
 
     function renderSenseScore() {
@@ -1883,7 +1896,168 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
     elements.tapBtn.addEventListener('click', handleTap);
     elements.retireBtn.addEventListener('click', handleRetire);
     elements.shareGameBtn.addEventListener('click', () => window.openGameShareX(buildGameShareText()));
-    elements.shareResultBtn.addEventListener('click', () => window.openGameShareX(latestShareText + '\n' + getGameShareUrl()));
+    // The result view already owns localization, displayed decimals and outcomes.
+    // Snapshot those displayed strings; never score, finalize or send ranking again.
+    const imageActions=document.getElementById('resultImageActions');
+    const imageSave=document.getElementById('resultImageSave');
+    const imageIntent=document.getElementById('resultImageIntent');
+    const imageHint=document.getElementById('resultImageHint');
+    let imageGeneration=0, preparedImage=null, imageBusy=false, imageStatus='idle';
+    const imageLabels={
+      ja:['結果画像を保存','Xの投稿画面を開く','画像を保存して投稿画面で添付してください。','結果画像を準備中です。','画像を作れませんでした。本文とURLは共有できます。','画像の保存と投稿'],
+      en:['Save result image','Open X composer','Save the image, then attach it to your post.','Preparing the result image.','Could not create the image. Text and link can still be shared.','Save image and post'],
+      de:['Ergebnisbild speichern','X-Beitrag öffnen','Bild speichern und dort anhängen.','Ergebnisbild wird erstellt.','Bild nicht verfügbar. Text und Link bleiben teilbar.','Bild speichern und posten'],
+      es:['Guardar imagen','Abrir publicación en X','Guarda la imagen y adjúntala al publicar.','Preparando la imagen.','No se pudo crear la imagen. Puedes compartir el texto y el enlace.','Guardar y publicar'],
+      fr:['Enregistrer l’image','Ouvrir la publication sur X','Enregistrez l’image puis joignez-la à la publication.','Préparation de l’image.','Image indisponible. Le texte et le lien restent partageables.','Enregistrer et publier'],
+      id:['Simpan gambar','Buka kiriman X','Simpan gambar lalu lampirkan ke kiriman.','Menyiapkan gambar.','Gambar gagal dibuat. Teks dan tautan tetap bisa dibagikan.','Simpan dan kirim'],
+      it:['Salva immagine','Apri la pubblicazione su X','Salva l’immagine e allegala al post.','Preparazione dell’immagine.','Immagine non disponibile. Puoi condividere testo e link.','Salva e pubblica'],
+      ko:['결과 이미지 저장','X 게시 화면 열기','이미지를 저장한 뒤 게시물에 첨부하세요.','결과 이미지 준비 중입니다.','이미지를 만들지 못했습니다. 텍스트와 링크는 공유할 수 있습니다.','이미지 저장 및 게시'],
+      'pt-BR':['Salvar imagem','Abrir publicação no X','Salve a imagem e anexe-a à publicação.','Preparando a imagem.','Não foi possível criar a imagem. Ainda é possível compartilhar texto e link.','Salvar e publicar'],
+      ru:['Сохранить изображение','Открыть редактор X','Сохраните изображение и прикрепите к записи.','Изображение готовится.','Изображение недоступно. Текст и ссылка доступны для публикации.','Сохранить и опубликовать'],
+      th:['บันทึกภาพผลลัพธ์','เปิดหน้าโพสต์ X','บันทึกภาพแล้วแนบในโพสต์','กำลังเตรียมภาพ','ไม่สามารถสร้างภาพได้ แต่ยังแชร์ข้อความและลิงก์ได้','บันทึกและโพสต์'],
+      tr:['Sonuç görselini kaydet','X gönderi ekranını aç','Görseli kaydedip gönderiye ekle.','Sonuç görseli hazırlanıyor.','Görsel hazırlanamadı. Metin ve bağlantı paylaşılabilir.','Kaydet ve gönder'],
+      vi:['Lưu ảnh kết quả','Mở trình soạn X','Lưu ảnh rồi đính kèm vào bài đăng.','Đang chuẩn bị ảnh.','Không tạo được ảnh. Vẫn có thể chia sẻ văn bản và liên kết.','Lưu và đăng'],
+      'zh-Hans':['保存结果图片','打开 X 发帖页面','请保存图片，然后在帖子中添加附件。','正在准备结果图片。','无法生成图片，仍可分享文字和链接。','保存图片并发帖'],
+      'zh-Hant':['儲存結果圖片','開啟 X 發文頁面','請儲存圖片，再將它附加到貼文。','正在準備結果圖片。','無法產生圖片，仍可分享文字和連結。','儲存圖片並發文']
+    };
+    const imageWords=()=>imageLabels[window.gameI18n.language]??imageLabels.en;
+    function clearResultImage() {
+      imageGeneration++;
+      if(preparedImage)URL.revokeObjectURL(preparedImage.url);
+      preparedImage=null;
+      imageBusy=false;
+      imageStatus='idle';
+      imageActions.hidden=true;
+      imageActions.open=false;
+      imageHint.textContent='';
+      imageSave.hidden=true;
+      imageSave.removeAttribute('href');
+      imageIntent.removeAttribute('href');
+    }
+    function resultImageSnapshot() {
+      const visibleText=node=>node&&!node.hidden?node.textContent.trim():'';
+      return {
+        title:t('gameTitle'), state:visibleText(elements.resultState),
+        main:visibleText(elements.finalScore), summary:visibleText(elements.resultSummary),
+        best:visibleText(elements.bestUpdate),
+        sense:elements.senseScore.hidden?[]:[...elements.senseScore.children].map(visibleText),
+        rows:[...elements.resultList.children].map(row=>[...row.children].map(visibleText)),
+        text:latestShareText, url:getGameShareUrl(), lang:window.gameI18n.language
+      };
+    }
+    function paintResultImage(data) {
+      const canvas=document.createElement('canvas'), ctx=canvas.getContext('2d');
+      if(!ctx)throw Error('Canvas unavailable');
+      const width=920,bodyWidth=756;
+      const font=(size,weight)=>weight+' '+size+'px system-ui, -apple-system, "Noto Sans CJK JP", sans-serif';
+      const segmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter(data.lang,{granularity:'grapheme'}):null;
+      const wrap=(value,size,weight,limit=bodyWidth)=>{
+        ctx.font=font(size,weight);
+        const lines=[];let s='';
+        for(const g of segmenter?[...segmenter.segment(value)].map(x=>x.segment):Array.from(value)){
+          if(s&&ctx.measureText(s+g).width>limit){lines.push(s.trimEnd());s=g.trimStart();}
+          else s+=g;
+        }
+        if(s)lines.push(s);
+        return lines;
+      };
+      const blocks=[];let y=105;
+      const add=(value,size,weight,ink,x=82,limit=bodyWidth)=>{
+        if(!value)return;
+        const lines=wrap(value,size,weight,limit);
+        const lineHeight=Math.ceil(size*1.44);
+        for(const line of lines){blocks.push({line,x,y,size,weight,ink});y+=lineHeight;}
+      };
+      add(data.title,49,800,'#2d2a24');
+      add(data.state,28,700,'#24575a');
+      y+=17;
+      const heroTop=y-16;
+      add(data.main,49,800,'#24575a',108,704);
+      add(data.summary,29,600,'#2d2a24',108,704);
+      if(data.best)add(data.best,28,800,'#654615',108,704);
+      const heroBottom=y+10;
+      y+=43;
+      for(const row of data.rows){
+        add(row[0],28,750,'#24575a');
+        const x=y;
+        add(row[1],27,600,'#2d2a24',82,358);
+        const left=y;
+        y=x;
+        add(row[2],27,600,'#2d2a24',468,360);
+        y=Math.max(y,left)+23;
+      }
+      const senseTop=y-7;
+      if(data.sense.length){y+=20;for(const detail of data.sense)add(detail,27,650,'#24575a',105,710);}
+      canvas.width=width;
+      canvas.height=y+66;
+      const wash=ctx.createLinearGradient(0,0,0,canvas.height);
+      wash.addColorStop(0,'#fff3d4');wash.addColorStop(1,'#e1eeea');
+      ctx.fillStyle=wash;ctx.fillRect(0,0,width,canvas.height);
+      const box=(x,y,w,h,r,color)=>{ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill();};
+      box(40,42,840,canvas.height-84,30,'#fffdf7');
+      box(82,heroTop,756,heroBottom-heroTop,21,'#e4f1ef');
+      if(data.sense.length)box(82,senseTop,756,y-senseTop+16,17,'#eef3ec');
+      for(const b of blocks){ctx.fillStyle=b.ink;ctx.font=font(b.size,b.weight);ctx.textBaseline='top';ctx.fillText(b.line,b.x,b.y);}
+      return canvas;
+    }
+    function renderResultImage() {
+      clearResultImage();
+      const data=resultImageSnapshot(), generation=imageGeneration;
+      const words=imageWords();
+      imageStatus='loading';
+      imageActions.querySelector('summary').textContent=words[5];
+      imageIntent.textContent=words[1];
+      imageSave.textContent=words[0];
+      imageIntent.href='https://x.com/intent/tweet?'+new URLSearchParams({text:data.text+'\n'+data.url});
+      imageActions.hidden=false;
+      imageHint.textContent=words[3];
+      const failed=()=>{if(generation===imageGeneration){imageStatus='failed';imageHint.textContent=words[4];}};
+      const finish=()=>{
+        if(generation!==imageGeneration)return;
+        try{
+          paintResultImage(data).toBlob(blob=>{
+            if(generation!==imageGeneration)return;
+            if(!blob){failed();return;}
+            const file=typeof File==='function'?new File([blob],'your-one-second-result.png',{type:'image/png'}):null;
+            preparedImage={file,url:URL.createObjectURL(blob),data,generation};
+            imageSave.href=preparedImage.url;
+            imageSave.hidden=false;
+            imageHint.textContent=words[2];
+            imageStatus='ready';
+          },'image/png');
+        }catch{failed();}
+      };
+      if(document.fonts?.status==='loading')document.fonts.ready.then(finish,finish);
+      else finish();
+    }
+    function shareResultImage() {
+      if(imageBusy)return;
+      const current=preparedImage;
+      if(!current){
+        imageActions.open=true;
+        if(imageStatus==='failed')window.open(imageIntent.href,'_blank','noopener,noreferrer');
+        return;
+      }
+      const payload={files:[current.file],text:current.data.text,url:current.data.url};
+      let compatible=false;
+      try{compatible=!!current.file&&typeof navigator.share==='function'&&navigator.canShare?.({files:payload.files})===true;}catch{}
+      if(!compatible){
+        imageActions.open=true;
+        imageSave.click();
+        window.open(imageIntent.href,'_blank','noopener,noreferrer');
+        return;
+      }
+      imageBusy=true;
+      const release=()=>{if(current.generation===imageGeneration)imageBusy=false;};
+      const rejected=error=>{
+        release();
+        if(current.generation===imageGeneration&&error?.name!=='AbortError')imageActions.open=true;
+      };
+      // Do not await PNG generation or any other asynchronous call here.
+      try{Promise.resolve(navigator.share(payload)).then(release,rejected);}catch(error){rejected(error);}
+    }
+
+    elements.shareResultBtn.addEventListener('click', shareResultImage);
     elements.playerNameInput.addEventListener('change',()=>{
       const name=elements.playerNameInput.value.trim();if(Array.from(name).length<=20)savePlayerName(name);
     });

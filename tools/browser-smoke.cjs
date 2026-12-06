@@ -10,9 +10,12 @@ const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/ht
 await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
 try{
  browser=await engine.launch({headless:true,...(engine===chromium?{args:['--no-sandbox'],...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{})}: {})});
- const page=await browser.newPage({viewport:{width:402,height:874},locale:'ja-JP'});let errors=[],submissions=[],mode='offline',rankMode='normal',raceCalls=0;const ledger=new Map();
+ const page=await browser.newPage({viewport:{width:402,height:874},locale:'ja-JP',serviceWorkers:'block'});
+ await page.routeWebSocket('**/*',socket=>socket.close());
+ const origin='http://127.0.0.1:'+server.address().port;
+ await page.route('**/*',route=>new URL(route.request().url()).origin===origin&&['GET','HEAD'].includes(route.request().method())?route.continue():route.abort());let errors=[],submissions=[],mode='offline',rankMode='normal',raceCalls=0;const ledger=new Map();
  page.on('pageerror',e=>errors.push(e.message));
- await page.addInitScript(()=>{window.open=()=>null;window.__audioContexts=0;const Original=window.AudioContext;if(Original)window.AudioContext=class extends Original{constructor(...args){super(...args);window.__audioContexts++;}};});
+ await page.addInitScript(()=>{window.open=()=>null;Object.defineProperty(navigator,'canShare',{value:()=>false,configurable:true});window.__audioContexts=0;const Original=window.AudioContext;if(Original)window.AudioContext=class extends Original{constructor(...args){super(...args);window.__audioContexts++;}};});
  await page.route('**/*.supabase.co/**',async route=>{
   const rpc=route.request().url().split('/').pop();
   if(rpc==='submit_score_once_shared_v1'){
@@ -59,7 +62,7 @@ try{
  const submissionCount=submissions.length;
  for(const lang of Object.keys(catalogs)){
   await page.evaluate(l=>window.gameI18n.setLanguage(l),lang);assert.equal(await page.evaluate(()=>game.finalScore),0.33);assert.equal(submissions.length,submissionCount);assert.equal(await page.locator('#bestRankingList .ranking-row').count(),30);
-  await page.click('#shareResultBtn');const share=await page.locator('#commonShareText').inputValue();assert.ok(share.includes('0.33'));assert.ok(!share.includes('名前 <>& +'));assert.ok(share.endsWith(shareUrl));assert.ok(!share.includes(retiredShareUrl));await page.click('#commonShareClose');
+  await page.waitForFunction(()=>document.querySelector('#resultImageSave').getAttribute('href')?.startsWith('blob:'));await page.click('#shareResultBtn');assert.equal(await page.locator('#resultImageActions').evaluate(n=>n.open),true);const share=new URL(await page.locator('#resultImageIntent').getAttribute('href')).searchParams.get('text');assert.ok(share.includes('0.33'));assert.ok(!share.includes('名前 <>& +'));assert.ok(share.endsWith(shareUrl));assert.ok(!share.includes(retiredShareUrl));assert.equal(await page.locator('#commonShareFallback').evaluate(n=>n.open),false);
  }
  rankMode='race';await page.evaluate(()=>{void loadRankings();void loadRankings();});await page.waitForTimeout(400);assert.equal(await page.locator('#bestRankingList .ranking-name').first().textContent(),'Fresh');
  rankMode='failure';await page.click('#retryRankingBtn');await page.waitForFunction(()=>!document.getElementById('retryRankingBtn').disabled);assert.equal(await page.locator('#rankingReadStatus').textContent(),catalogs.th.rankingLoadFailed);assert.equal(await page.evaluate(()=>game.finalScore),0.33);
