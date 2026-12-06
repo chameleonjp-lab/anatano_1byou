@@ -2040,7 +2040,7 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
       }
       const payload={files:[current.file],text:current.data.text,url:current.data.url};
       let compatible=false;
-      try{compatible=!!current.file&&typeof navigator.share==='function'&&navigator.canShare?.({files:payload.files})===true;}catch{}
+      try{compatible=!!current.file&&typeof navigator.share==='function'&&navigator.canShare?.({files:payload.files})===true&&navigator.canShare(payload)===true;}catch{}
       if(!compatible){
         imageActions.open=true;
         imageSave.click();
