@@ -51,3 +51,13 @@ test('a valid module is reused across retrying one deferred start',async()=>{
  assert.equal(f.rows.has(prefix+a),false);
  assert.equal(f.loads(),1);
 });
+
+test('a synchronous storage denial falls back to the durable receiver with the same ID and time',async()=>{
+ const offered=[];
+ const receiver=async()=>false;
+ receiver.durable=async (slug,data)=>{offered.push([slug,data.id,data.startedAt]);return true;};
+ const f=fixture(receiver,[[prefix+a,raw(0)]]);
+ await f.handoff.flush();
+ assert.deepEqual(offered,[['anatano_1byou',a,at]]);
+ assert.equal(f.rows.has(prefix+a),false);
+});

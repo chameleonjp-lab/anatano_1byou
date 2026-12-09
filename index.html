@@ -1515,9 +1515,13 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
               const request = {id,mode:"default",startedAt:receipt.startedAt};
               if (receipt.legacyAttempted) request.legacyOwned = true;
               const receiver = module.recordPlayStart;
-              const offered = raw == null && typeof receiver.durable === "function"
-                ? await receiver.durable(slug,request)
+              const durable = receiver.durable;
+              let offered = raw == null && typeof durable === "function"
+                ? await durable(slug,request)
                 : await receiver(slug,request);
+              // The game's original key may exist while storage cannot fit
+              // a second copy. Try the receiver's durable journal in that case.
+              if (raw != null && offered !== true && typeof durable === "function") offered = await durable(slug,request);
               if (offered !== true) throw new Error("Shared durable acknowledgement unavailable");
               if (raw != null) {
                 try {
