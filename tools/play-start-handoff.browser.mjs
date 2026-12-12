@@ -55,6 +55,26 @@ try {
  await right.evaluate(({first,t})=>localStorage.setItem(first,JSON.stringify({startedAt:t+50,legacyAttempted:false})),{first,t});
  await left.evaluate(async()=>{allowMove();await pending.flush();});
  assert.deepEqual(await right.evaluate(first=>JSON.parse(localStorage.getItem(first)),first),{startedAt:t+50,legacyAttempted:false});
+ const offline=await ctx.newPage();await offline.goto(origin);
+ const retained=await offline.evaluate(({b,second,t})=>{
+  let writable=false,n=0,loads=0;
+  const wake=new Map();
+  const host={navigator:{onLine:false},indexedDB:{open(){return {};}},
+   get localStorage(){if(!writable)throw Error('fixture denied');return localStorage;},
+   setTimeout(fn){wake.set(++n,fn);return n;},clearTimeout(k){wake.delete(k);}};
+  const q=make(()=>{throw Error('external transfer');},{host,load:async()=>{loads++;throw Error('offline');}});
+  q.record(b);
+  const before=localStorage.getItem(second);
+  if(wake.size!==1)throw Error('independent retry did not arm');
+  writable=true;
+  for(const [k,fn] of [...wake]){wake.delete(k);fn();}
+  return {before,after:JSON.parse(localStorage.getItem(second)),loads,wakes:wake.size};
+ },{b,second,t});
+ assert.deepEqual(retained,{before:null,after:{startedAt:t,legacyAttempted:false},loads:0,wakes:0});
+ await offline.close();
+ const reopened=await ctx.newPage();await reopened.goto(origin);
+ assert.deepEqual(await reopened.evaluate(key=>JSON.parse(localStorage.getItem(key)),second),retained.after);
+ await reopened.close();
  console.log(engine+': a deferred start does not block a later JST-day start; a newer local value is never deleted.');
  const compound=await browser.newContext({serviceWorkers:'block'});
  await compound.route('**/*',route=>route.request().url().startsWith(origin)?route.continue():route.abort());
