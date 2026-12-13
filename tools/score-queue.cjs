@@ -89,8 +89,8 @@
             list();
             if(conflicts.has(item.id)){notify({...item,state:'conflict'});continue;}
             item.state='submitted';
-            save(item); // Keep a tombstone. Never recreate a completed receipt on a repeated result callback.
-            notify(item, receipt);
+            const persisted=save(item); // Keep the per-UUID acknowledgement.
+            notify({...item,persisted}, receipt);
           } catch (error) {
             list();
             if(conflicts.has(item.id)||memory.get(item.id)?.state==='submitted')continue;
@@ -101,7 +101,22 @@
       })().finally(() => { operation=null; });
       return operation;
     }
-    return {capture,enqueue,list,drain,prefix};
+    function matches(item,play,score) {
+      return !!play && !!item && play.id===item.id &&
+        valid(item.state==='conflict'?{...item,state:'pending'}:item) &&
+        same(item.payload,{p_submission_id:play.id,p_display_name:play.name,p_game_slug:gameSlug,
+          p_score:score,p_client_version:play.clientVersion});
+    }
+    function savedStatus(play,score) {
+      try {
+        const raw=storage.getItem(prefix+play.id);
+        if(raw===null)return 'unsaved';
+        const row=JSON.parse(raw);
+        if(!valid(row)||!matches(row,play,score)||conflicts.has(play.id))return 'rejected';
+        return row.state==='sending'?'pending':row.state;
+      } catch {return 'unsaved';}
+    }
+    return {capture,enqueue,list,drain,prefix,matches,savedStatus};
   }
   const api={createScoreQueue};
   if (typeof module === 'object' && module.exports) module.exports=api;
